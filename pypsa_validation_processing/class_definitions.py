@@ -605,7 +605,8 @@ class Network_Processor:
             One row per country, or ``None`` (with a WARNING) if neither
             source is available, the CSV cannot be read, or the selected table
             lacks a column of ``_ENERGY_TOTALS_REQUIRED_COLUMNS``. There is no
-            fallback from an incomplete ``n.meta`` table to the CSV.
+            fallback from an incomplete ``n.meta`` table to the CSV. Countries
+            with NaN in one of these columns are dropped (with a WARNING).
         """
         resources = (getattr(n, "meta", None) or {}).get("resources") or {}
         table = resources.get("energy_totals")
@@ -647,7 +648,18 @@ class Network_Processor:
                 if c not in energy_totals.columns
             ]
             if not missing_columns:
-                return energy_totals
+                incomplete = energy_totals[_ENERGY_TOTALS_REQUIRED_COLUMNS].isna()
+                incomplete = energy_totals.index[incomplete.any(axis=1)]
+                if not incomplete.empty:
+                    logger.warning(
+                        "Network '%s': energy totals in %s have NaN in the D4 "
+                        "columns for the countries %s; these countries are "
+                        "dropped. Variables that need them are skipped.",
+                        label,
+                        source,
+                        sorted(incomplete),
+                    )
+                return energy_totals.drop(index=incomplete)
             missing = f"columns {missing_columns} in {source}"
         logger.warning(
             "Network '%s': no energy totals available (missing %s). Variables "
@@ -1268,7 +1280,7 @@ class Network_Processor:
 
         ``flow`` and ``stock`` variables are summed. ``intensive`` variables
         (C4.5) are aggregated as weighted mean Σ vᵢ·wᵢ / Σ wᵢ using their
-        ``weight`` rows; a group with Σ wᵢ = 0 gets ``0.0``. The ``quantity``
+        ``weight`` rows; a group with Σ wᵢ = 0 gets NaN (A-5). The ``quantity``
         level and the ``weight`` rows are dropped (C8.2, C8.6). NaN values
         and weights (e.g. a carrier missing in a region) count as ``0.0``.
 
@@ -1299,8 +1311,8 @@ class Network_Processor:
             weights = result.xs("weight", level="quantity").reindex(values.index)
             weighted = self._sum_over_groups(variable, values * weights)
             total = self._sum_over_groups(variable, weights)
-            # weighted mean; a group without weight gets 0.0 (C8.2, A-5)
-            return (weighted / total).where(total != 0, 0.0)
+            # weighted mean; a group without weight gets NaN (C8.2, A-5)
+            return weighted / total.where(total != 0)
         return self._sum_over_groups(variable, result)
 
     def _sum_over_groups(self, variable: str, result: pd.DataFrame) -> pd.DataFrame:

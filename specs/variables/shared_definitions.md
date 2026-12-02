@@ -2,7 +2,7 @@
 
 Status: reviewed
 
-Rules and quantities used by more than one variable spec. Variable specs reference them as G1, G2 and D1–D8 instead of repeating them, so that copies cannot diverge (same reasoning as for [../constitution/principles.md](../constitution/principles.md), see [../README.md](../README.md)). Code that implements a shared quantity MUST live in `pypsa_validation_processing/utils.py` (P4).
+Rules and quantities used by more than one variable spec. Variable specs reference them as G1, G2 and D1–D11 instead of repeating them, so that copies cannot diverge (same reasoning as for [../constitution/principles.md](../constitution/principles.md), see [../README.md](../README.md)). Code that implements a shared quantity MUST live in `pypsa_validation_processing/utils.py` (P4).
 
 Measurements cited below were made on 2026-10-22 with pypsa 1.1.2 on `resources/AT_KN2040/networks/base_s_adm__none_2020.nc` and `…_2040.nc` (54 locations, 1460 snapshots, snapshot weighting 6 h).
 
@@ -16,7 +16,7 @@ Owner decision 2026-10-23. Every `Final Energy` variable measures energy where t
 - inputs of end-use technologies at the consumer (decentral boilers and heat pumps, `BEV charger`, …; D8);
 - heat received by consumers from heat networks: from `urban central heat` (Loads, `Final Energy [by Carrier]|District Heat`) and, in D8, the heat that consumers on a decentral heat bus receive from heat-only sources without an input at the consumer (decentral solar thermal) and from CHPs.
 
-Outputs of conversion technologies (power plants, CHPs, refineries, fuel-supply Links, solar thermal, …) never count as final energy. Where D8 uses the heat supply of a CHP or a solar thermal Generator at a decentral bus, this is only because that bus has no losses, so the heat received by its consumers equals that supply; the quantity measured is still the heat received at the consumer. Production-side variables (e.g. `Secondary Energy|…`, not yet specified) count outputs: CHP heat output counts towards heat variables, CHP electricity output towards electricity variables, and a variable that combines both counts both. Supply flows used only to compute shares or imports (D2, D3, `Net Imports|Oil`) are not final energy and are not affected.
+Outputs of conversion technologies (power plants, CHPs, refineries, fuel-supply Links, solar thermal, …) never count as final energy. Where D8 uses the heat supply of a CHP or a solar thermal Generator at a decentral bus, this is only because that bus has no losses, so the heat received by its consumers equals that supply; the quantity measured is still the heat received at the consumer. Production-side variables (`Secondary Energy|…`, D10, D11) count outputs: CHP heat output counts towards heat variables, CHP electricity output towards electricity variables, and a variable that combines both counts both. Supply flows used only to compute shares or imports (D2, D3, `Net Imports|Oil`) are not final energy and are not affected.
 
 ## G2 Final energy is never negative
 Owner decision 2026-10-28 (on #97: "Final Energy - variables must stay positive or equal to Zero (= must NOT become negative. Never). Ever."). Every `Final Energy` variable MUST be `≥ 0` at every location: the yearly value for `aggregate_per_year=True` and every snapshot column for `aggregate_per_year=False`. Subtracted corrections (non-energy use D5, coke D6, distribution losses) MUST NOT make a location negative. Results are not clipped; a negative value is a spec or implementation error.
@@ -81,16 +81,16 @@ d_k(c) = total domestic k / (total domestic k + total international k)
 ```
 
 - The values are read from the `energy_totals` table (C2.4: from `n.meta`, else from `energy_totals.csv`), columns `total domestic aviation`, `total international aviation`, `total domestic navigation`, `total international navigation`, row `country == c`.
-- The share MUST be determined per country, not one value for all locations (the old `utils.get_energy_totals_domestic_share` uses `AT` for all, OQ-1; it is removed in the WP4 PRs of Transportation and Oil, which use D4).
+- The share MUST be determined per country, not one value for all locations (the old `utils.get_energy_totals_domestic_share` used `AT` for all, OQ-1; removed in PR #156, Transportation and Oil use D4).
 - The year is the energy totals year of the model run (`n.meta["energy"]["energy_totals_year"]` or `config["energy"]["energy_totals_year"]`, C2.4; OQ-1 resolved). The table passed holds that year only.
 - The lookup is made only for locations with non-zero demand in a term weighted by `d_k`. A location whose weighted terms are all 0 (e.g. the pseudo-location `EU`, C6.13) gets 0 for them without a lookup.
-- A location with non-zero weighted demand whose country has no row → `ValueError` naming the country. Measured: the `energy_totals` tables hold all 34 countries of the networks, and aviation and navigation Loads exist only at country locations, none at `EU` (`20261020_carbon_accounting_run` 2040, `electricity_network_0p3` 2025).
+- A location with non-zero weighted demand whose country has no row (absent from the table, or dropped for NaN values per C2.4) → `utils.MissingInputError` naming the countries. `Network_Processor` MUST skip the variable for that network with a `WARNING` (as for a missing config key, C2.3); all other variables MUST be evaluated, the run MUST NOT abort (owner decision 2026-11-09, PR #156 review; SC-49; C2-AC6e). Previously: `ValueError`. Measured: the `energy_totals` tables hold all 34 countries of the networks, and aviation and navigation Loads exist only at country locations, none at `EU` (`20261020_carbon_accounting_run` 2040, `electricity_network_0p3` 2025).
 - A denominator of 0 → `d_k(c) = 0`.
 - Energy totals not available → the variable is skipped per C2.4 / P5.
 
 Source: `export_ariadne_variables.py::get_final_energy` l.2453-2474 (`international_*_fraction`; `d_k = 1 − international fraction`); `resources/AT_KN2040/resources/energy_totals.csv`.
 
-Implemented by `utils.apply_domestic_share(energy_stats, energy_totals, kind)` (PR #135, 2026-11-04): multiplies each row by `d_k` of its country; rows that are 0 in every snapshot get no lookup.
+Implemented by `utils.apply_domestic_share(energy_stats, energy_totals, kind)` (PR #135, 2026-11-04): multiplies each row by `d_k` of its country; rows that are 0 in every snapshot get no lookup. Since PR #156 (commit `7f7c0ac`) it raises `utils.MissingInputError` instead of `ValueError` for a country with non-zero demand and no row, and `Network_Processor._get_energy_totals` drops countries with NaN in a D4 column (SC-49).
 
 ## D5 Non-energy use `NE_x(l)`
 Non-energy use of carrier `x ∈ {gas, naphtha, H2, coal}` in industry at location `l`. The sector definition excludes non-energy use: "industrial sector excluding non-energy use (e.g.feedstocks)" (`definitions/variable/tag_sector.yaml`). So final energy variables that contain industry demand of these carriers MUST subtract `NE_x(l)`.
@@ -171,3 +171,90 @@ Implemented by `utils.decentral_heat_split(n, aggregate_per_year)` (PR #138, 202
 - **CO2 ports.** Bus carriers whose name contains `co2` are neither an input nor a CHP output. CO2 bus carriers are always named `co2…`; a check of the bus unit (`t_co2`) is not required.
 - **Storage.** Components whose carrier matches `water tanks`, `water pits` or `heat vent` are neither input nor demand; `Store` and `StorageUnit` are never demand. PyPSA-AT has no `StorageUnit` on decentral heat buses, but the code is prepared for it.
 - **Input without demand.** A location with `I_b(l) > 0` and no heat demand on `b` gets `σ_b,x(l) = 0` (step 3), so its input is in no sector. This does not occur in valid networks (heat supply follows heat demand), so no `WARNING` is logged.
+
+## D9 Demand-weighted price of an industry Load `P[c](l)`
+Owner decision 2026-11-05 (spec session for milestone 2 "Implement Infra-Enshure Coupling Variables"): the `Price|Final Energy|Industry|…` variables are the **marginal price at the bus of the industry Load, weighted by the Load's withdrawal, including the CO2 price**. This is the price the industry demand pays in the model; it is the formula of pypsa-de `price_load` (`export_ariadne_variables.py` l.3378-3402, commit `a5baa7e9`). Cost-based prices (`costs_gen_links`, `get_weighted_costs_links`, l.3442-3516) are not used, also where pypsa-de uses them for the same variable (deviation recorded in the variable spec).
+
+CO2 price (owner decision 2026-11-06, after the merge of PR #148; reverses the PR #148 review decision "prices without CO2 price"): the CO2 part of the bus marginal price stays in the price; nothing is subtracted. A variant without CO2 price is a later, optional extension (#163; separate variables or config switch: #162). Reason: the direct-only removal of the PR #148 version (`λ_b − γ(b)`, `γ` = CO2 cost booked at the supplying Link) is inconsistent across carriers, because CO2 costs in the input price of the supplying Link (e.g. of gas power plants in the electricity price) and the dual of national CO2 limits stay in the price (#163, notebook #160).
+
+For a Load carrier `c` and location `l` (Loads attributed per D1.1), with `L[c](l)` the withdrawal of the Loads with carrier `c` at `l` (notation at the top of this file):
+
+1. **Weight** `w[c](l) = L[c](l)` (C6.12 `weight` row). If `l` has no Load with carrier `c` (or `c` is not in `n`), the weight is NaN; if the Load exists, the weight is its withdrawal, also when that is `0.0` (C6.13).
+2. **Cost** `K[c](l)` = Σ over the Loads of `p_t·λ_b,t`, with `p` the Load withdrawal and `λ_b` = `n.buses_t.marginal_price` of the Load's bus. Same time convention as `w` (C6.10, C6.12).
+3. **Value** `P[c](l) = K[c](l) / w[c](l)`; if `w[c](l)` is `0.0` or NaN, the value is NaN (C6.12, A-5): `0.0` would be a valid price. With `aggregate_per_year=False` this holds per snapshot: `P_t = K_t / w_t`, so a snapshot without withdrawal has the value NaN.
+
+Consistency with C6.12: the yearly value equals `Σₜ vₜ·wₜ·gₜ / Σₜ wₜ·gₜ` of the snapshot values, because `vₜ·wₜ = K_t` (snapshots with `w_t = 0` contribute nothing).
+
+CO2 in the bus price, measured 2026-11-06 (`resources/20261020_carbon_accounting_run/networks/solved_2040.nc`, pypsa 1.1.2): `co2 atmosphere` has the marginal price −312.35 EUR/t (dual of `CO2Limit-upper`), the `co2 stored` and `process emissions` buses −260 to −333 EUR/t. Per snapshot, the PyPSA nodal balance of a supplying Link (`bus1 = b`) gives `η_1·λ_b = λ_0 + marginal_cost − Σ_{k≥2} η_k·λ_k` while the Link is not at a capacity bound; it holds for `DE1 coal for industry` (residual 2·10⁻⁶) and `AT11 naphtha for industry` (7·10⁻¹⁵). CO2 part of the yearly mean price (CO2 ports of the supplying Link only): `DE1 coal for industry` 105.0 of 111.3 EUR/MWh, `AT11 gas for industry` 61.9 of 98.2, `AT11 naphtha for industry` 10.1 of 54.8 (A-8). National CO2 limits add a further term: the 2040 network has a binding `co2_limit-AT` GlobalConstraint (dual −65.4 EUR/t), which acts on the flows of `AT…` Links with a `co2 atmosphere` port (pypsa-de `additional_functionality.py::add_national_co2_budgets`), not on a bus; it is part of `λ_b` as well (notebook #160, PR #161). `λ_b` includes all of these terms, as intended.
+
+`pypsa.statistics` route (checked 2026-11-05, pypsa 1.1.2, same network, carrier `gas for industry`): `−n.statistics.revenue(components=["Load"], carrier=c, groupby=["location", "unit"], nice_names=False)` equals `Σ p·λ·g` and `n.statistics.withdrawal(…)` with the same arguments equals `w`; `−Σ revenue / Σ withdrawal` = 85.0805 EUR/MWh, identical to the manual `Σ p·λ·g / Σ p·g`, i.e. to D9. P6.4 per location and snapshot (PR #178, 2026-11-24): with `groupby="location", groupby_time=False, aggregate_across_components=True, drop_zero=False, round=False` the same result is proven for `industry electricity` (max. abs. difference 0); without `round=False` pypsa rounding gives differences up to 5·10⁻⁶ MW, without `drop_zero=False` Loads without withdrawal are dropped (C6.13). The shorter-code condition fails (19 vs. 18 lines), so the port stays (variable specs, section 4). Weighting: for yearly values `n.statistics.withdrawal` weights with `n.snapshot_weightings.generators`, `n.statistics.revenue` with `.objective`; C6.12 requires `.objective` for both (equal in PyPSA-AT networks, A-9). No NaN in `n.buses_t.marginal_price` on any bus of the solved `20261020_carbon_accounting_run` networks 2025/2030/2040/2050 (PR #178 review), so D9 needs no rule for a missing `λ_b`. `revenue` labels its rows with the **bus unit** (e.g. `MWh_LHV`), not a currency: the function MUST set the `unit` label of value and weight rows to the price unit `EUR_2020/MWh` itself (C6.12: weight rows carry the unit label of their value row; OQ-34, owner 2026-11-11).
+
+Measured on the same network (yearly, all 51 locations, EUR/MWh): `industry electricity` 100.61, `gas for industry` 85.08, `H2 for industry` 72.06, `solid biomass for industry` 68.14, `coal for industry` 111.94, `naphtha for industry` 53.99; `industry methanol` 121.13 (separate variable, #172; OQ-35). All seven Load carriers have one Load on a regional bus per location (no copperplate bus), bus units `MWh_el` (`industry electricity`) and `MWh_LHV` (the others).
+
+Price unit (OQ-34, owner 2026-11-11): `EUR_2020/MWh`. The networks store no currency year (`n.meta["config"]["costs"]["year"]` is `null`, no currency key; `solved_2040.nc`). The costs come from technology-data (`n.meta["data"]["costs"] = {source: primary, version: latest}`), and the pypsa-at `data/versions.csv` (local checkout `2899f6330`, 2026-10-06) resolves `primary`/`latest supported` to `v0.14.0-2020-v2`, a release in currency year 2020. pypsa-de also reports `EUR2020/MWh` (`export_ariadne_variables.py` l.5752-5753). The unit is parsed by `iam_units` (`EUR_2020/MWh` → `EUR_2020/GJ` checked 2026-11-11).
+
+Code that implements `P[c](l)` MUST live in `utils.py` (P4): `utils.load_weighted_price(n, carriers, aggregate_per_year)`, unit label `utils.PRICE_UNIT` (PR #178); each `Price|Final Energy|Industry|…` function calls it with its carrier(s). With several carriers (e.g. `c ∈ {coal for industry, …}` later), `K` and `w` are summed over the carriers before dividing.
+
+## D10 Electricity supply by source `E[v](l)`
+Used by the 15 `Secondary Energy|Electricity|…` variables (#187–#201). Definitions: `infra-ensure/coupling-variables`, `definitions/variable/secondary-energy.yaml` (commit `6fe704e`; header and descriptions). Owner decisions there: electricity of CHPs is reported only under `Secondary Energy|Electricity|CHP|<fuel>`, never under the fuel of the CHP (2026-11-11, 2026-11-16); `Biomass` is solid biomass only, biogas is in `Other`; `Gas Grid Mix` is all methane from the `gas` bus, whatever its origin; no totals. `Electricity|Other` = sources not reported under coal, oil, gas grid mix, solar, wind, hydro, solid biomass or waste, excluding electricity storage (wording corrected in coupling-variables PR #7, commit `6fe704e`).
+
+Quantity (production side, G1 last paragraph): `E[v](l) = Σ_{c ∈ C_el(v)} S[{AC, low voltage}, c](l)`, the supply to buses with bus carrier `AC` or `low voltage` of the components with carrier `c`, i.e. the output after conversion losses; this supply is the net generation, as pypsa-de reports its `Secondary Energy|Electricity|…` variables from `n.statistics.supply` at the output port (owner, PR #213 review 2026-11-25). Source of the quantity: pypsa-de `get_secondary_energy`, `electricity_supply = n.statistics.supply(bus_carrier=["low voltage", "AC"], …)` (`export_ariadne_variables.py` l.1548-1558, commit `a5baa7e9`). Location: D1.2 (Links: location of the bus at the evaluated port); Generators and StorageUnits: location of their bus. `flow` per C6.10. Unit `MWh_el` → `MWh` (`UNITS_MAPPING`) → `TWh` (definition).
+
+Classification `C_el(v)` (component in brackets; measured on all 13 networks in `resources/*/networks/` on 2026-11-25, pypsa 1.1.2: every carrier with supply to `AC` or `low voltage` in at least one network is listed, either in a variable or as excluded):
+
+| Variable `v` | Carriers `C_el(v)` | pypsa-de (l.1559-1664) |
+|---|---|---|
+| `Electricity\|Coal` | `coal`, `lignite` (Link) | `Coal` = `filter(like="coal")` + `filter(like="lignite")`, which also contains the coal and lignite CHPs |
+| `Electricity\|Oil` | `oil` (Link) | `filter(like="oil")`, also contains `urban central oil CHP` |
+| `Electricity\|Gas Grid Mix` | `CCGT`, `OCGT` (Link) | `Gas` = `CCGT`, `OCGT`, `urban central gas CHP`, `… CC` |
+| `Electricity\|Solar` | `solar`, `solar rooftop`, `solar-hsat` (Generator) | `filter(like="solar")` |
+| `Electricity\|Wind` | `onwind`, `offwind-ac`, `offwind-dc` (Generator) | `Wind` = `filter(like="offwind")` + `onwind` |
+| `Electricity\|Hydro` | `ror` (Generator), `hydro` (StorageUnit), `hydro discharger` (Link) | `hydro`, `ror`; `PHS` excluded as storage |
+| `Electricity\|Biomass` | `solid biomass` (Link) | part of `Biomass\|Solid`, which also contains the solid biomass CHPs |
+| `Electricity\|Waste` | none: every waste-fired plant in PyPSA-AT is a CHP; structurally `0.0` at every location (C6.13, OQ-40) | `filter(like="waste CHP")` |
+| `Electricity\|Other` | `nuclear`, `biogas`, `H2 CCGT`, `H2 OCGT`, `H2 retrofit CCGT`, `H2 retrofit OCGT`, `H2 turbine`, `H2 Fuel Cell` (not a CHP, OQ-37), `CCGT methanol`, `CCGT methanol CC`, `OCGT methanol`, `allam methanol` (Link) | `Nuclear`, `Hydrogen`, `Biomass\|Gaseous and Liquid` (`biogas`); methanol plants not evaluated |
+| `Electricity\|CHP\|Coal` | `urban central coal CHP`, `urban central lignite CHP` (Link) | in `Coal` |
+| `Electricity\|CHP\|Oil` | `urban central oil CHP` (Link) | in `Oil` |
+| `Electricity\|CHP\|Gas Grid Mix` | `urban central gas CHP`, `urban central gas CHP CC` (Link) | in `Gas` |
+| `Electricity\|CHP\|Waste` | `waste CHP`, `waste CHP CC` (Link) | `Waste` |
+| `Electricity\|CHP\|Biomass` | `urban central solid biomass CHP`, `urban central solid biomass CHP CC` (Link) | in `Biomass` |
+| `Electricity\|CHP\|Other` | `urban central H2 CHP`, `urban central H2 retrofit CHP`, `biogas CHP` (Link) | in `Hydrogen`; `biogas CHP` not evaluated |
+| excluded | transport: `AC` (Line), `DC`, `electricity distribution grid` (Link); storage: `PHS` (StorageUnit), `PHS discharger`, `battery discharger`, `home battery discharger`, `V2G` (Link); `electricity` (Load with negative withdrawal: PyPSA-AT artefact, at most about 1e-4 of the demand, OQ-38) | the same transport carriers dropped (l.1554-1557); storage excluded in the `isclose` check (l.1744-1751) |
+
+Rules:
+1. A CHP is a Link whose carrier contains `CHP`. CHPs are classified by carrier (table above), independent of their port order: the port order of a CHP MAY differ (e.g. heat at `bus1`, `AC` at `bus2`; owner, PR #213 review 2026-11-25). Its electricity is its supply at the port(s) whose bus carrier is `AC` or `low voltage`, its heat its supply at the port whose bus carrier is a heat bus carrier (`urban central heat`, D11; `rural heat` for `biogas CHP`); `n.statistics.supply(bus_carrier=…)` selects these ports by bus carrier, so no port number is used. The fuel in the table is the bus carrier of the CHP's fuel input (measured 2026-11-25 on `20261020_carbon_accounting_run` 2040: `coal`, `lignite`, `oil`, `gas`, `non-sequestered HVC` (waste), `solid biomass`, `H2`, `biogas`, each at `bus0`, electricity at `bus1`, heat at `bus2`). CCS variants (`… CC`) belong to the variable of their fuel.
+2. `Coal` contains lignite, as pypsa-de `Secondary Energy|Electricity|Coal` (l.1567-1570).
+3. `hydro discharger` is the reservoir outlet of a `hydro` bus fed only by `hydro inflow` (Generator) and `hydro store` (Store), without pumping (measured on `electricity_network_0p3` and `20261020_carbon_accounting_run` 2040); it is generation, not storage. `PHS` is storage.
+4. Completeness: the 15 variables together equal the supply of all carriers minus the excluded ones, at every location and snapshot. A carrier with supply to `AC` or `low voltage` that is neither in a variable nor excluded MUST give one `WARNING` per network naming each such carrier with its yearly supply in TWh; it is not counted, and every variable is still evaluated (OQ-39, owner 2026-11-25). The `WARNING` SHOULD also name the variable being evaluated, if this is easy to implement (owner, PR #213 review: nice-to-have). Test: a mock network with an unknown supplying carrier logs the `WARNING` with the carrier name.
+5. `≥ 0` at every location and snapshot (supply is non-negative by definition of `n.statistics.supply`).
+
+Code that implements `E[v](l)` MUST live in `utils.py` (P4), with the classification as one shared table, so that the 15 functions cannot diverge.
+
+## D11 District heat supply by source `H[v](l)`
+Used by the 11 `Secondary Energy|District Heating|…` variables (#202–#212). Definitions as in D10 (same file and commit). Owner decisions there: heat supplied to district heating grids (`urban central heat`), as pypsa-de `Secondary Energy|Heat|…`; the heat-only variables `District Heating|{Electricity, Oil, Gas Grid Mix, Biomass, Other}` MUST NOT contain heat of CHPs; heat of CHPs is reported under `District Heating|CHP|<fuel>` with the same fuels as D10 (2026-11-11); thermal storage is excluded; no totals.
+
+Quantity: `H[v](l) = Σ_{c ∈ C_dh(v)} S[urban central heat, c](l)`, the heat output to buses with bus carrier `urban central heat`. Source: pypsa-de `get_secondary_energy`, `heat_supply = n.statistics.supply(bus_carrier=["urban central heat"], …)` (l.1753-1764; "rural and urban decentral heat do not produce secondary energy", l.1757). Location: D1.2 (location of the `urban central heat` bus) and the bus of a Generator. `flow` per C6.10. Unit `MWh_th` → `MWh` → `TWh`.
+
+Classification `C_dh(v)` (measured as in D10, all 13 networks):
+
+| Variable `v` | Carriers `C_dh(v)` | pypsa-de (l.1766-1807) |
+|---|---|---|
+| `District Heating\|Electricity` | `urban central air heat pump`, `urban central resistive heater` (Link) | `Heat\|Electricity` = `filter(like="heat pump")` + `filter(like="resistive heater")` |
+| `District Heating\|Oil` | none: no oil boiler on `urban central heat` (pypsa-de `prepare_sector_network.py` l.5053-5060 skips `URBAN_CENTRAL`); structurally `0.0` at every location (C6.13, OQ-40) | `filter(like="urban central oil")`, i.e. only the oil CHP |
+| `District Heating\|Gas Grid Mix` | `urban central gas boiler` (Link) | `filter(like="gas")`, also contains the gas CHPs |
+| `District Heating\|Biomass` | none: no solid biomass boiler on `urban central heat` (pypsa-de `prepare_sector_network.py` l.4540-4551: rural and urban decentral only); structurally `0.0` at every location (C6.13, OQ-40) | `filter(like="biomass")`, i.e. only the solid biomass CHPs |
+| `District Heating\|Other` | `urban central solar thermal` (Generator); `Fischer-Tropsch`, `Haber-Bosch`, `Sabatier`, `methanolisation`, `H2 Electrolysis`, `H2 Fuel Cell` (waste heat, not a CHP, OQ-37) (Link) | `Solar` (`filter(like="solar thermal")`) and `Other` = `Fischer-Tropsch`, `H2 Fuel Cell`, `H2 Electrolysis`, `Sabatier`, `methanolisation`; `Haber-Bosch` not evaluated |
+| `District Heating\|CHP\|Coal` | `urban central coal CHP`, `urban central lignite CHP` (Link) | `Coal` |
+| `District Heating\|CHP\|Oil` | `urban central oil CHP` (Link) | `Oil` |
+| `District Heating\|CHP\|Gas Grid Mix` | `urban central gas CHP`, `urban central gas CHP CC` (Link) | in `Gas` |
+| `District Heating\|CHP\|Waste` | `waste CHP`, `waste CHP CC` (Link) | `Waste` |
+| `District Heating\|CHP\|Biomass` | `urban central solid biomass CHP`, `urban central solid biomass CHP CC` (Link) | `Biomass` |
+| `District Heating\|CHP\|Other` | `urban central H2 CHP`, `urban central H2 retrofit CHP` (Link) | `Hydrogen` (`filter(like="urban central H2")`) |
+| excluded | thermal storage: `urban central water pits discharger`, `urban central water tanks discharger` (Link) | `discharger` excluded in the `isclose` check (l.1820-1823) |
+
+Rules:
+1. CHP and fuel as in D10 rule 1; the heat output is the supply at the port with bus carrier `urban central heat`, whatever its port number. `biogas CHP` supplies `rural heat`, not `urban central heat` (measured 2026-11-25, `20261020_carbon_accounting_run` 2040: its heat port is on a `rural heat` bus), so it contributes to no `District Heating` variable; its electricity is in `Electricity|CHP|Other` (D10).
+2. `Haber-Bosch` waste heat is in `Other`: it is waste heat of fuel synthesis (definition of `District Heating|Other`), and it is 6.6 TWh in `20261020_carbon_accounting_run` 2040 (all locations). pypsa-de does not evaluate it (its `isclose` check, l.1820-1823, would then fail for this network); deviation listed in the variable spec.
+3. Completeness and sign as D10 rules 4 and 5, with `urban central heat` and the excluded carriers above.
+
+Code that implements `H[v](l)` MUST live in `utils.py` (P4), with the classification as one shared table.
