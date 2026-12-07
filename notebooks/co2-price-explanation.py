@@ -573,7 +573,7 @@ def _(
 def _(mo):
     mo.md(r"""
     ---
-    ### Supplements
+    ## Decomposition of price elements including CO$_2$ - Limits
     """)
     return
 
@@ -1149,12 +1149,20 @@ def _(np, pd, pypsa):
         frame = lambda a: pd.DataFrame(a.reshape(-1, len(PRICE_ELEMENTS)), index=idx, columns=PRICE_ELEMENTS)
         return {"traced": frame(C), "direct": frame(direct), "residuals": pd.concat(tr.checks, ignore_index=True)}
 
-    def load_weighted_elements(n: pypsa.Network, elements: pd.DataFrame, carriers: dict[str, str], country: str = "AT") -> pd.DataFrame:
-        """Load-weighted (D9) price elements per variable for one country."""
+    def load_weighted_elements(
+        n: pypsa.Network,
+        elements: pd.DataFrame,
+        carriers: dict[str, str],
+        country: str = "AT",
+        locations: list[str] | None = None,
+    ) -> pd.DataFrame:
+        """Load-weighted (D9) price elements per variable for one country, or exactly the given *locations*."""
         w = n.snapshot_weightings.objective
+        loc = n.loads.bus.map(n.buses.location)
+        in_region = loc.isin(locations) if locations is not None else loc.str.startswith(country)
         rows = {}
         for var, car in carriers.items():
-            loads = n.loads[(n.loads.carrier == car) & n.loads.bus.map(n.buses.location).str.startswith(country)]
+            loads = n.loads[(n.loads.carrier == car) & in_region]
             p = n.loads_t.p[loads.index].mul(w, axis=0)
             total_w = p.to_numpy().sum()
             if loads.empty or total_w <= 0:
@@ -1184,10 +1192,10 @@ def _(decompose_prices, load_weighted_elements, network, np, pd):
         lam = n.buses_t.marginal_price[loads.bus].set_axis(loads.index, axis=1)
         return (p * lam).to_numpy().sum() / p.to_numpy().sum() if p.to_numpy().sum() > 0 else np.nan
 
-    _res = decompose_prices(network)
-    traced_elements = load_weighted_elements(network, _res["traced"], INDUSTRY_LOADS).rename_axis("variable")
+    price_decomposition = decompose_prices(network)
+    traced_elements = load_weighted_elements(network, price_decomposition["traced"], INDUSTRY_LOADS).rename_axis("variable")
     traced_elements["D9 price"] = pd.Series({v: _d9_at(network, c) for v, c in INDUSTRY_LOADS.items()})
-    return (traced_elements,)
+    return INDUSTRY_LOADS, price_decomposition, traced_elements
 
 
 @app.cell(hide_code=True, expand_output=True)
@@ -1223,35 +1231,108 @@ def _(PRICE_ELEMENTS, pd, traced_elements):
         {b: traced_elements[cols].sum(axis=1) for b, cols in PRICE_BUCKETS.items()}
     ).assign(**{"D9 price": traced_elements["D9 price"]})
     price_buckets.round(1)
-    return (price_buckets,)
+    return PRICE_BUCKETS, price_buckets
 
 
 @app.cell(hide_code=True)
-def _(NETWORK_YEAR, plt, price_buckets):
-    # categorical slots 1–8 (validated palette, light mode); "other" in neutral gray
-    _colors = dict(zip(price_buckets.columns[:-1], [
-        "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647", "#9c9c9c",
-    ]))
-    _fig, _ax = plt.subplots(figsize=(10, 4.8))
-    _df = price_buckets
-    _x = range(len(_df))
-    _pos = _df.iloc[:, :-1].clip(lower=0).cumsum(axis=1).shift(axis=1, fill_value=0)
-    _neg = _df.iloc[:, :-1].clip(upper=0).cumsum(axis=1).shift(axis=1, fill_value=0)
-    for _b in _colors:
-        _v = _df[_b]
-        _ax.bar(_x, _v, 0.6, bottom=_pos[_b].where(_v >= 0, _neg[_b]), color=_colors[_b],
-                edgecolor="white", linewidth=1, label=_b)
-    _ax.scatter(_x, _df["D9 price"], marker="D", s=40, color="#1a1a1a", zorder=3, label="D9 price (total)")
-    _ax.axhline(0, color="#9c9c9c", linewidth=0.8)
-    _ax.set_xticks(list(_x), _df.index, rotation=45, ha="right")
-    _ax.set_ylabel("EUR_2020/MWh")
-    _ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
-    _ax.set_axisbelow(True)
-    _ax.spines[["top", "right"]].set_visible(False)
-    _ax.legend(loc="upper center", ncol=5, frameon=False, fontsize=8, bbox_to_anchor=(0.5, -0.35))
-    _ax.set_title(f"Price elements of Price|Final Energy|Industry|… (AT, {NETWORK_YEAR})")
-    _fig.tight_layout()
-    _fig
+def _(NETWORK_YEAR, pd, plt, price_buckets):
+    def plot_price_buckets(df: pd.DataFrame, title: str) -> plt.Figure:
+        """Stacked price buckets per row (positive up, negative down) with the D9 price as marker."""
+        # categorical slots 1–8 (validated palette, light mode); "other" in neutral gray
+        colors = dict(zip(df.columns[:-1], [
+            "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647", "#9c9c9c",
+        ]))
+        fig, ax = plt.subplots(figsize=(10, 4.8))
+        x = range(len(df))
+        pos = df.iloc[:, :-1].clip(lower=0).cumsum(axis=1).shift(axis=1, fill_value=0)
+        neg = df.iloc[:, :-1].clip(upper=0).cumsum(axis=1).shift(axis=1, fill_value=0)
+        for b in colors:
+            v = df[b]
+            ax.bar(x, v, 0.6, bottom=pos[b].where(v >= 0, neg[b]), color=colors[b],
+                   edgecolor="white", linewidth=1, label=b)
+        ax.scatter(x, df["D9 price"], marker="D", s=40, color="#1a1a1a", zorder=3, label="D9 price (total)")
+        ax.axhline(0, color="#9c9c9c", linewidth=0.8)
+        ax.set_xticks(list(x), df.index, rotation=45, ha="right")
+        ax.set_ylabel("EUR_2020/MWh")
+        ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+        ax.set_axisbelow(True)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.legend(loc="upper center", ncol=5, frameon=False, fontsize=8, bbox_to_anchor=(0.5, -0.35))
+        ax.set_title(title)
+        fig.tight_layout()
+        return fig
+
+    plot_price_buckets(price_buckets, f"Price elements of Price|Final Energy|Industry|… (AT, {NETWORK_YEAR})")
+    return (plot_price_buckets,)
+
+
+@app.cell(hide_code=True)
+def _(INDUSTRY_LOADS, mo):
+    region_variable = mo.ui.dropdown(options=list(INDUSTRY_LOADS), value="Electricity", label="Industry variable")
+    mo.vstack([
+        mo.md("""
+    ### Regional comparison of the price elements
+
+    Same traced decomposition and load weighting as above, for one industry variable to be choosen, per
+    AT location and for DE, IT, FR, PL (load-weighted over all of the country's locations).
+    "CO2 national cap (AT)" and "AT EAG constraints" are AT-specific: outside AT they only
+    appear where AT prices are traced into the region; binding constraints of other countries (DE)
+    are counted to "other constraints".
+    """),
+        region_variable,
+    ])
+    return (region_variable,)
+
+
+@app.cell(hide_code=True)
+def _(
+    INDUSTRY_LOADS,
+    PRICE_BUCKETS,
+    PRICE_ELEMENTS,
+    load_weighted_elements,
+    network,
+    pd,
+    price_decomposition,
+):
+    _loc = network.loads.bus.map(network.buses.location)
+    _at = sorted(l for l in _loc.unique() if l.startswith("AT"))
+    REGIONS = {l: [l] for l in _at} | {c: sorted(l for l in _loc.unique() if l.startswith(c)) for c in ["DE", "IT", "FR", "PL"]}
+
+    def _d9(locations: list[str], carrier: str) -> float:
+        """Load-weighted bus price λ over the *carrier* Loads at *locations*."""
+        loads = network.loads[(network.loads.carrier == carrier) & _loc.isin(locations)]
+        p = network.loads_t.p[loads.index].mul(network.snapshot_weightings.objective, axis=0)
+        lam = network.buses_t.marginal_price[loads.bus].set_axis(loads.index, axis=1)
+        return (p * lam).to_numpy().sum() / p.to_numpy().sum() if p.to_numpy().sum() > 0 else float("nan")
+
+    _rows = {}
+    for _region, _locs in REGIONS.items():
+        _el = load_weighted_elements(network, price_decomposition["traced"], INDUSTRY_LOADS, locations=_locs)
+        _el["D9 price"] = pd.Series({v: _d9(_locs, c) for v, c in INDUSTRY_LOADS.items()})
+        _rows[_region] = _el
+    regional_elements = pd.concat(_rows, names=["region", "variable"])
+    regional_buckets = pd.DataFrame(
+        {b: regional_elements[cols].sum(axis=1) for b, cols in PRICE_BUCKETS.items()}
+    ).assign(**{"D9 price": regional_elements["D9 price"]})
+    regional_check = (regional_elements[PRICE_ELEMENTS].sum(axis=1) - regional_elements["D9 price"]).abs().max()
+    return regional_buckets, regional_check
+
+
+@app.cell(hide_code=True, expand_output=True)
+def _(
+    NETWORK_YEAR,
+    mo,
+    plot_price_buckets,
+    region_variable,
+    regional_buckets,
+    regional_check,
+):
+    _df = regional_buckets.xs(region_variable.value, level="variable")
+    mo.vstack([
+        plot_price_buckets(_df, f"Price elements of Price|Final Energy|Industry|{region_variable.value} by region ({NETWORK_YEAR})"),
+        mo.md(f"Check: the largest |Σ elements − D9 price| over all regions and variables is **{regional_check:.1e}** EUR/MWh."),
+        _df.round(2).T,
+    ])
     return
 
 
