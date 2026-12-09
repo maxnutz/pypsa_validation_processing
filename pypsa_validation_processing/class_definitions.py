@@ -654,7 +654,7 @@ class Network_Processor:
                     logger.warning(
                         "Network '%s': energy totals in %s have NaN in the D4 "
                         "columns for the countries %s; these countries are "
-                        "dropped. Variables that need them are skipped.",
+                        "dropped; their locations get the fallback share (D4).",
                         label,
                         source,
                         sorted(incomplete),

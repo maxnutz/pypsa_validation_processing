@@ -1532,8 +1532,8 @@ class TestFinalEnergyBySectorTransportation:
         )
         assert self._normalised(n)["AA1"] == pytest.approx(1.0)
 
-    def test_missing_country_in_energy_totals_raises(self):
-        """D4: non-zero aviation demand in a country without energy totals raises MissingInputError."""
+    def test_missing_country_in_energy_totals_uses_mean(self, caplog):
+        """D4, C2-AC6e: aviation demand in a country without energy totals gets the mean share."""
         n = self._network()
         _add_bus(
             n, "BB1 kerosene for aviation", "kerosene for aviation", "MWh_LHV", "BB1"
@@ -1546,8 +1546,13 @@ class TestFinalEnergyBySectorTransportation:
             bus="BB1 kerosene for aviation",
             carrier="kerosene for aviation",
         )
-        with pytest.raises(MissingInputError, match="BB"):
-            Final_Energy_by_Sector__Transportation(n, energy_totals=self.ENERGY_TOTALS)
+        with caplog.at_level(logging.WARNING):
+            series = Final_Energy_by_Sector__Transportation(
+                n, energy_totals=self.ENERGY_TOTALS
+            )
+        assert series.droplevel("unit").loc["BB1"] == pytest.approx(0.5)
+        warnings = [r.getMessage() for r in caplog.records if "BB" in r.getMessage()]
+        assert len(warnings) == 1 and "aviation" in warnings[0]
 
     @pytest.mark.parametrize("aggregate_per_year", [True, False])
     def test_no_transport(self, aggregate_per_year):
