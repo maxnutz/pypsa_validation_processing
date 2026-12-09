@@ -8,11 +8,12 @@ with app.setup:
     from pathlib import Path
 
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
+    import plotly.graph_objects as go
     import pyam
     import yaml
+    from plotly.subplots import make_subplots
 
     from pypsa_validation_processing import Network_Processor
     from pypsa_validation_processing.utils import setup_logging
@@ -25,6 +26,8 @@ with app.setup:
     # warning levels of validate_data.yaml, least to most severe (N16)
     WARNING_LEVELS: list[str] = ["low", "medium", "high", "error"]
     REFERENCE_REGION: str = "Austria"
+    # fill of the tolerance bands; nested bands overlap and get darker inwards (N17)
+    BAND_COLOR: str = "rgba(110, 110, 110, 0.15)"
     # categorical colours in fixed order: model items first, then reference items (N17)
     SERIES_COLORS: list[str] = [
         "#257de0",
@@ -54,7 +57,8 @@ def _():
     **A-11:** the notebook cannot detect a stale output file, a concurrent run or an
     interrupted export; check the modification time shown below.
 
-    Edit only the two settings cells below.
+    Edit only the two settings cells below; variables and tolerance bands are chosen
+    with the checkboxes further down.
     """)
     return
 
@@ -70,7 +74,6 @@ def _():
 @app.cell
 def _():
     # Comparison settings (N5): changing these never starts a workflow run (N6)
-    VARIABLES = None
     EUROSTAT_IAMC_PATH = (
         "../eurostat-energy-balance_processing/resources/IAMC_eurostat_eb_2026.xlsx"
     )
@@ -84,7 +87,6 @@ def _():
         MODEL_YEAR,
         REFERENCE_YEAR,
         VALIDATE_DATA_PATH,
-        VARIABLES,
     )
 
 
@@ -232,7 +234,6 @@ def _(computed, output_file):
 
 @app.function
 def check_comparison_settings(
-    variables: object,
     eurostat_iamc_path: object,
     validate_data_path: object,
     model_year: object,
@@ -242,8 +243,6 @@ def check_comparison_settings(
 
     Parameters
     ----------
-    variables
-        Value of ``VARIABLES``.
     eurostat_iamc_path
         Value of ``EUROSTAT_IAMC_PATH``.
     validate_data_path
@@ -258,10 +257,6 @@ def check_comparison_settings(
     str | None
         Message naming the first invalid setting, ``None`` if all are valid.
     """
-    if variables is not None and not (
-        isinstance(variables, list) and all(isinstance(v, str) for v in variables)
-    ):
-        return "`VARIABLES` must be `None` or a list of variable names."
     for name, value, optional in (
         ("EUROSTAT_IAMC_PATH", eurostat_iamc_path, False),
         ("VALIDATE_DATA_PATH", validate_data_path, True),
@@ -532,12 +527,11 @@ def _(
     MODEL_YEAR,
     REFERENCE_YEAR,
     VALIDATE_DATA_PATH,
-    VARIABLES,
     model_region,
     output_file,
 ):
     _problem = check_comparison_settings(
-        VARIABLES, EUROSTAT_IAMC_PATH, VALIDATE_DATA_PATH, MODEL_YEAR, REFERENCE_YEAR
+        EUROSTAT_IAMC_PATH, VALIDATE_DATA_PATH, MODEL_YEAR, REFERENCE_YEAR
     )
     mo.stop(_problem is not None, stop_message(str(_problem)))
     model_data = pyam.IamDataFrame(output_file)
@@ -573,7 +567,6 @@ def _(
     tolerances = (
         None if VALIDATE_DATA_PATH is None else read_tolerances(VALIDATE_DATA_PATH)
     )
-    variables = sorted(model_data.variable) if VARIABLES is None else list(VARIABLES)
     model_items = item_frames(
         _model_region.filter(year=model_year).as_pandas(), item_labels(model_data)
     )
@@ -582,18 +575,124 @@ def _(
         item_labels(reference_data),
     )
     return (
+        model_data,
         model_items,
         model_year,
         reference_items,
         reference_year,
         tolerances,
-        variables,
+    )
+
+
+@app.function
+def variable_sides(
+    model_items: dict[str, pd.DataFrame],
+    reference_items: dict[str, pd.DataFrame],
+    model_file_variables: list[str],
+) -> tuple[list[str], pd.DataFrame]:
+    """Split the variables into comparable and one-sided ones (N13).
+
+    Parameters
+    ----------
+    model_items
+        Model rows per item for the compared region and year.
+    reference_items
+        Reference rows per item for the compared region and year.
+    model_file_variables
+        All variables of the model output file (any region and year).
+
+    Returns
+    -------
+    tuple[list[str], pd.DataFrame]
+        Sorted variables with values on both sides, and a frame of the model
+        variables without values on one side (``variable``, ``reason``).
+    """
+    model_vars = set().union(*(set(f["variable"]) for f in model_items.values()))
+    reference_vars = set().union(
+        *(set(f["variable"]) for f in reference_items.values())
+    )
+    one_sided = [(v, "missing in reference") for v in model_vars - reference_vars]
+    one_sided += [
+        (v, "missing in model output") for v in set(model_file_variables) - model_vars
+    ]
+    return sorted(model_vars & reference_vars), pd.DataFrame(
+        sorted(one_sided), columns=["variable", "reason"]
+    )
+
+
+@app.function
+def one_sided_warning(missing: pd.DataFrame) -> mo.Html:
+    """Return a ``warn`` callout naming each variable and the side without values.
+
+    Parameters
+    ----------
+    missing
+        Frame with columns ``variable`` and ``reason`` (``missing in ...``).
+
+    Returns
+    -------
+    mo.Html
+        The callout, or empty markdown if ``missing`` is empty.
+    """
+    if missing.empty:
+        return mo.md("")
+    lines = [
+        f"- `{row.variable}`: no values in the {row.reason.removeprefix('missing in ')}"
+        for row in missing.drop_duplicates(["variable", "reason"]).itertuples()
+    ]
+    return mo.callout(
+        mo.md("**Not compared, no values on one side:**\n\n" + "\n".join(lines)),
+        kind="warn",
     )
 
 
 @app.cell
-def _(model_items, model_year, reference_items, reference_year, tolerances, variables):
-    table, not_compared = compare(model_items, reference_items, variables, tolerances)
+def _(model_data, model_items, reference_items):
+    available_variables, _one_sided = variable_sides(
+        model_items, reference_items, list(model_data.variable)
+    )
+    mo.stop(
+        not available_variables,
+        mo.vstack(
+            [
+                one_sided_warning(_one_sided),
+                stop_message("No variable has values in both files."),
+            ]
+        ),
+    )
+    variable_checks = mo.ui.array(
+        [mo.ui.checkbox(label=variable) for variable in available_variables]
+    )
+    mo.vstack(
+        [
+            one_sided_warning(_one_sided),
+            mo.md("### Variables to compare\nTick the variables to evaluate."),
+            variable_checks.vstack(),
+        ]
+    )
+    return available_variables, variable_checks
+
+
+@app.cell
+def _(
+    available_variables,
+    model_items,
+    model_year,
+    reference_items,
+    reference_year,
+    tolerances,
+    variable_checks,
+):
+    _selected = [
+        variable
+        for variable, ticked in zip(available_variables, variable_checks.value)
+        if ticked
+    ]
+    mo.stop(
+        not _selected,
+        mo.callout(mo.md("Tick at least one variable above."), kind="info"),
+    )
+    table, not_compared = compare(model_items, reference_items, _selected, tolerances)
     table.insert(3, "model_year", model_year)
     table.insert(6, "reference_year", reference_year)
     table = table[
@@ -611,22 +710,8 @@ def _(model_items, model_year, reference_items, reference_year, tolerances, vari
             "tolerance_level",
         ]
     ]
-    _missing = not_compared[not_compared["reason"].str.startswith("missing")]
-    _missing = _missing[["variable", "reason"]].drop_duplicates()
-    _warning = (
-        mo.callout(
-            mo.md(
-                "**Not compared, no values on one side:**\n\n"
-                + "\n".join(
-                    f"- `{row.variable}`: no values in the "
-                    f"{row.reason.removeprefix('missing in ')}"
-                    for row in _missing.itertuples()
-                )
-            ),
-            kind="warn",
-        )
-        if not _missing.empty
-        else mo.md("")
+    _warning = one_sided_warning(
+        not_compared[not_compared["reason"].str.startswith("missing")]
     )
     mo.stop(
         table.empty,
@@ -645,18 +730,99 @@ def _(model_items, model_year, reference_items, reference_year, tolerances, vari
 
 
 @app.function
+def available_levels(tolerances: dict[str, dict[str, float]] | None) -> list[str]:
+    """Return the warning levels with an ``rtol`` for at least one variable, in order."""
+    if tolerances is None:
+        return []
+    return [
+        level
+        for level in WARNING_LEVELS
+        if any(level in rtols for rtols in tolerances.values())
+    ]
+
+
+@app.cell
+def _(tolerances):
+    band_levels = mo.ui.array(
+        [
+            mo.ui.checkbox(label=level, value=True)
+            for level in available_levels(tolerances)
+        ]
+    )
+    mo.vstack(
+        [
+            mo.md(
+                "### Tolerance bands\n"
+                "Grey background per variable: minimum and maximum value within the "
+                "`rtol` of the ticked warning levels, "
+                "`reference ± rtol · |reference|` (nested, darker towards the "
+                "narrowest level)."
+            ),
+            band_levels.hstack(justify="start"),
+        ]
+        if available_levels(tolerances)
+        else [mo.md("_No tolerances available (`VALIDATE_DATA_PATH`)._")]
+    )
+    return (band_levels,)
+
+
+@app.function
+def tolerance_bands(
+    references: pd.Series,
+    tolerances: dict[str, dict[str, float]] | None,
+    levels: list[str],
+) -> pd.DataFrame:
+    """Return the minimum and maximum value per variable and warning level (N17).
+
+    Parameters
+    ----------
+    references
+        Reference value per variable (index ``variable``).
+    tolerances
+        Result of :func:`read_tolerances`, ``None`` if no tolerance file is used.
+    levels
+        Warning levels to return.
+
+    Returns
+    -------
+    pd.DataFrame
+        Columns ``variable``, ``level``, ``minimum``, ``maximum``; widest level
+        first, so that narrower bands are drawn on top.
+    """
+    rows = []
+    for level in reversed([lvl for lvl in WARNING_LEVELS if lvl in levels]):
+        for variable, reference in references.items():
+            rtol = (tolerances or {}).get(variable, {}).get(level)
+            if rtol is None or pd.isna(reference):
+                continue
+            margin = rtol * abs(reference)
+            rows.append((variable, level, reference - margin, reference + margin))
+    return pd.DataFrame(rows, columns=["variable", "level", "minimum", "maximum"])
+
+
+@app.function
 def plot_comparison(
-    table: pd.DataFrame, model_year: int, reference_year: int
-) -> plt.Figure:
+    table: pd.DataFrame,
+    tolerances: dict[str, dict[str, float]] | None,
+    band_levels: list[str],
+    model_year: int,
+    reference_year: int,
+) -> go.Figure:
     """Plot grouped bars per variable, one subplot per unit (N17).
 
-    One bar per model item and per reference item; model bars are annotated
-    with their ``tolerance_level`` (joined over reference items).
+    One bar per model item and per reference item; model bars are labelled
+    with their ``tolerance_level`` (joined over reference items). The
+    tolerance bands of ``band_levels`` around each reference value are drawn
+    as grey background.
 
     Parameters
     ----------
     table
         Comparison table of :func:`compare`.
+    tolerances
+        Result of :func:`read_tolerances`, ``None`` if no tolerance file is used.
+    band_levels
+        Warning levels whose bands are drawn.
     model_year
         Compared model year.
     reference_year
@@ -664,61 +830,84 @@ def plot_comparison(
 
     Returns
     -------
-    plt.Figure
+    go.Figure
         The figure.
     """
     units = sorted(table["unit"].unique())
     series = [("model", item) for item in sorted(table["model_item"].unique())]
     series += [("reference", item) for item in sorted(table["reference_item"].unique())]
-    heights = [table.loc[table["unit"] == u, "variable"].nunique() for u in units]
-    fig, axes = plt.subplots(
-        len(units),
-        1,
-        squeeze=False,
-        layout="constrained",
-        figsize=(11, sum(0.35 * h * len(series) + 1.2 for h in heights)),
-        gridspec_kw={"height_ratios": heights},
-    )
-    bar_height = 0.8 / len(series)
-    for ax, unit in zip(axes[:, 0], units):
+    fig = make_subplots(rows=len(units), cols=1, vertical_spacing=0.25 / len(units))
+    for row, unit in enumerate(units, start=1):
         sub = table[table["unit"] == unit]
         variables = sorted(sub["variable"].unique())
-        y = np.arange(len(variables))
         for k, (side, item) in enumerate(series):
-            rows = sub[sub[f"{side}_item"] == item].groupby("variable")
-            values = rows[side].first().reindex(variables)
-            label = (
-                f"model: {item} ({model_year})"
+            grouped = sub[sub[f"{side}_item"] == item].groupby("variable")
+            year = model_year if side == "model" else reference_year
+            name = f"{side}: {item} ({year})"
+            text = (
+                grouped["tolerance_level"].agg("/".join).reindex(variables).fillna("")
                 if side == "model"
-                else f"reference: {item} ({reference_year})"
+                else None
             )
-            bars = ax.barh(
-                y - 0.4 + bar_height * (k + 0.5),
-                values.to_numpy(),
-                height=bar_height * 0.9,
-                label=label,
-                color=SERIES_COLORS[k % len(SERIES_COLORS)],
+            fig.add_trace(
+                go.Bar(
+                    x=variables,
+                    y=grouped[side].first().reindex(variables),
+                    name=name,
+                    legendgroup=name,
+                    showlegend=row == 1,
+                    marker_color=SERIES_COLORS[k % len(SERIES_COLORS)],
+                    text=text,
+                    textposition="outside",
+                    cliponaxis=False,
+                    hovertemplate=f"%{{x}}<br>{name}<br>%{{y:,.1f}} {unit}<extra></extra>",
+                ),
+                row=row,
+                col=1,
             )
-            if side == "model":
-                levels = rows["tolerance_level"].agg("/".join).reindex(variables)
-                ax.bar_label(
-                    bars, labels=levels.fillna("").tolist(), padding=3, fontsize=8
+        references = sub.groupby(["reference_item", "variable"])["reference"].first()
+        for _, item_references in references.groupby(level="reference_item"):
+            bands = tolerance_bands(
+                item_references.droplevel("reference_item"), tolerances, band_levels
+            )
+            for band in bands.itertuples():
+                position = variables.index(band.variable)
+                fig.add_shape(
+                    type="rect",
+                    x0=position - 0.45,
+                    x1=position + 0.45,
+                    y0=band.minimum,
+                    y1=band.maximum,
+                    fillcolor=BAND_COLOR,
+                    line_width=0,
+                    layer="below",
+                    row=row,
+                    col=1,
                 )
-        ax.set_yticks(y, variables, fontsize=8)
-        ax.invert_yaxis()
-        ax.axvline(0, color="#999999", linewidth=0.8)
-        ax.grid(axis="x", alpha=0.3)
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.set_xlabel(f"{unit} (model {model_year}, Eurostat {reference_year})")
-    axes[0, 0].legend(
-        loc="lower left", bbox_to_anchor=(0, 1.02), ncol=1, frameon=False, fontsize=8
+        fig.update_yaxes(
+            title_text=f"{unit} (model {model_year}, Eurostat {reference_year})",
+            zeroline=True,
+            row=row,
+            col=1,
+        )
+    fig.update_xaxes(tickangle=-30)
+    fig.update_layout(
+        barmode="group",
+        height=480 * len(units),
+        template="plotly_white",
+        legend={"orientation": "h", "y": 1.02, "yanchor": "bottom", "x": 0},
     )
     return fig
 
 
 @app.cell
-def _(model_year, reference_year, table):
-    plot_comparison(table, model_year, reference_year)
+def _(band_levels, model_year, reference_year, table, tolerances):
+    _ticked = [
+        level
+        for level, ticked in zip(available_levels(tolerances), band_levels.value)
+        if ticked
+    ]
+    plot_comparison(table, tolerances, _ticked, model_year, reference_year)
     return
 
 
