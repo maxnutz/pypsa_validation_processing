@@ -30,6 +30,6 @@ PyPSA results are organised by components, carriers and buses. Reference data, e
 ## Non-goals
 - Building or solving networks (upstream PyPSA-AT / pypsa-de model logic).
 - Defining or changing IAMC variable definitions. The common definitions in `sister_packages/energy-scenarios-at-workflow/definitions/` are out of scope and never changed ([principles.md](principles.md) P3).
-- Validation, comparison or plotting of the exported Excel files against reference data.
+- Validation, comparison or plotting of the exported Excel files against reference data **in the package** (`pypsa_validation_processing/`). A first comparison with the Eurostat energy balance is a repository tool outside the package contract: the marimo notebook specified in [notebooks/eurostat_comparison.md](../notebooks/eurostat_comparison.md) (owner decision 2026-12-09).
 - Processing reference data (owned by `eurostat-energy-balance_processing`).
 - Performance requirements (none documented).

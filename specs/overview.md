@@ -59,6 +59,7 @@ Sources: `README.md`; `docs/index.md` ("Scenario Explorer"); `pypsa_validation_p
 | Statistics functions | `pypsa_validation_processing/statistics_functions.py` | One stand-alone function per IAMC variable (C5–C7). |
 | Helpers and static data | `pypsa_validation_processing/utils.py` | Shared helpers for statistics functions, incl. the shared definitions D1–D8 (`attribute_locations`, `fossil_oil_share`, `fossil_gas_share`, `apply_domestic_share`, `non_energy_use`, `apply_coke_correction`, `decentral_heat_split`; [variables/shared_definitions.md](variables/shared_definitions.md)); `UNITS_MAPPING`, `REGION_MAPPING`, `EU27_COUNTRY_CODES`, `ISO_3166_ALPHA2_CODES`, `statistics_kwargs*`. |
 | Configs and mappings | `pypsa_validation_processing/configs/` | Packaged default config, example setups, mapping files. |
+| Comparison notebook (repository tool) | `notebooks/eurostat_comparison.py` | First comparison of the yearly output with the Eurostat energy balance; runs the workflow if the output is missing or forced. Not part of the package contract ([notebooks/eurostat_comparison.md](notebooks/eurostat_comparison.md)). |
 | Definitions | default `sister_packages/energy-scenarios-at-workflow/definitions/`, or any IAMC-valid folder set via `definitions_path` | IAMC variable names, units, regions. The default definitions are out of scope and never changed (P3). |
 
 ## Glossary

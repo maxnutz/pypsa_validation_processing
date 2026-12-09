@@ -19,6 +19,7 @@ The package MUST support Python `>=3.11` (`pixi.toml`). `docs/contributing.md` w
   - `workflow`: `python workflow.py` (packaged default config).
   - `workflow_test`: runs the test configs `configs/test/<setup>.yaml` (configuration.md, "Test configs"), then `pytest tests/ -v`. These configs are local files, not in the repository (`.gitignore` l.76).
   - `test`: `pytest tests/ -v --cov=pypsa_validation_processing --cov-report=term-missing --cov-fail-under=90`.
+- Environment `notebook` (pixi feature `notebook`: `marimo >=0.24`, `matplotlib >=3.8`; task `notebook = "marimo edit"`) for the notebooks in `notebooks/`, e.g. the Eurostat comparison notebook (`specs/notebooks/eurostat_comparison.md` N1–N3). Not in the default environment; the package does not depend on it. Not yet in `pixi.toml` on `main`: it comes from the PR #161 branch (`c2d6025`, `c58868e`) with the WP9 code PR or with PR #161, whichever is merged first (OQ-42).
 - Package build: setuptools (`pyproject.toml` `[build-system]`); CLI entry point `pypsa-validation-processing = pypsa_validation_processing.workflow:main`.
 
 ## Runtime libraries
@@ -43,7 +44,7 @@ Which behaviour of each library the package relies on is specified in [contracts
 |---|---|---|
 | `energy-scenarios-at-workflow` | IAMC variable and region definitions (`definitions/variable`, `definitions/region`). | `CLAUDE.md`; `sister_packages/CLAUDE.md` |
 | `pypsa-de` | `scripts/pypsa-de/export_ariadne_variables.py`: primary implementation source for statistics functions ([principles.md](principles.md) P6). | `CLAUDE.md` "Blueprint"; `sister_packages/CLAUDE.md` |
-| `eurostat-energy-balance_processing` | Produces the reference data this package's output is validated against. | `README.md` tip box |
+| `eurostat-energy-balance_processing` | Produces the reference data this package's output is validated against, and the industry non-energy shares file (C2.5). Its `resources/IAMC_eurostat_eb_<year>.xlsx` and `resources/validate_data.yaml` are the reference and tolerance files of the Eurostat comparison notebook; checked out next to this repository (A-10). | `README.md` tip box; `specs/notebooks/eurostat_comparison.md` |
 
 ## Testing
 - `pytest` (`>=7.0`, locked 9.0.2), `pytest-cov` (`>=4.0`, locked 7.0.0), `pytest-mock` (`>=3.0`, locked 3.15.1).

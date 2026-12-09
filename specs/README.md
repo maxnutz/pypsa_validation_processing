@@ -23,6 +23,8 @@ specs/
 │   ├── tech-stack.md             language, environment, libraries, testing, formatting, docs
 │   ├── roadmap.md                phase format; phases derived from constitution/TODO.md (later)
 │   └── principles.md             hard rules incl. fail-early rule and implementation source rule
+├── notebooks/
+│   └── eurostat_comparison.md    repository tool: comparison notebook with the Eurostat energy balance
 ├── templates/
 │   └── statistics_function.md    template for one IAMC variable spec
 └── variables/
