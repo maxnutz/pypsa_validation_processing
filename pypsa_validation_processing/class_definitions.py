@@ -653,8 +653,10 @@ class Network_Processor:
                 if not incomplete.empty:
                     logger.warning(
                         "Network '%s': energy totals in %s have NaN in the D4 "
-                        "columns for the countries %s; these countries are "
-                        "dropped. Variables that need them are skipped.",
+                        "columns for the countries %s. These countries are "
+                        "removed from the energy totals; their aviation and "
+                        "navigation demand is weighted with the mean domestic "
+                        "share of the other countries where one exists (D4).",
                         label,
                         source,
                         sorted(incomplete),
