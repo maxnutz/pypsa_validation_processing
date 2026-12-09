@@ -96,6 +96,7 @@ Moved from WP4 (2026-11-11). No fixed order (owner 2026-11-11).
 - [ ] Spec PR: D8 tells CHP heat and solar thermal heat on decentral heat buses apart; the result carrier is `b` for both today (owner, PR #141 review 2026-11-04).
 - [x] Spec PR #167 (merged 2026-11-11): scope note of `Net Imports|Oil` (non-energy use and refinery own use not modelled); the follow-up (solution, Eurostat tolerance) is in "Later".
 - [ ] Spec PR: helper that warns about carriers in `n` that belong to a function's carrier family but are not evaluated (hard-coded carrier lists, #166; owner, PR #151 review 2026-11-10).
+- [ ] Code PR: D4 fallback share `d̄_k` for countries without an energy totals row instead of skipping the variable; NaN-drop `WARNING` in `_get_energy_totals` no longer says "skipped" (SC-50, OQ-44, C2-AC6e, C2-AC6f; #219).
 
 ## Later (need specs first)
 - Regions and country codes: #96, #39 (OQ-2, OQ-4, OQ-9).
