@@ -7,8 +7,12 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import pandas as pd
+    import pypsa
 
-    return (mo,)
+    return mo, np, pd, plt, pypsa
 
 
 @app.cell(hide_code=True)
@@ -28,26 +32,32 @@ def _(mo, pypsa):
     return NETWORK_YEAR, network
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(NETWORK_YEAR, network, np, pd):
     GRID_YEAR, GRID_LOCATION = NETWORK_YEAR, "AT11"
     _n = network
     _lv = f"{GRID_LOCATION} low voltage"
     _l = _n.links.index[(_n.links.carrier == "electricity distribution grid") & (_n.links.bus1 == _lv)]
     _w = _n.snapshot_weightings.objective
-    _eta = _n.get_switchable_as_dense("Link", "efficiency")[_l]
+    _eta = _n.get_switchable_as_dense("Link", "efficiency")[_l] # combines fixed and variable efficiencies in one table
     _mu = lambda k: _n.links_t[k].reindex(columns=_l, fill_value=0.0).div(_w, axis=0)
     _lam0 = _n.buses_t.marginal_price[_n.links.loc[_l, "bus0"]].set_axis(_l, axis=1)
     _mu_nz = _n.global_constraints.mu.get(f"net-zero-electricity-production-{GRID_LOCATION[:2]}", 0.0)
+    # links condition is written per MWh of input, but we need the price per MWh of output.
+
+    # writing the split between elements of the price to dict. 
     _elements = {
-        "energy λ0": _lam0,
-        "grid losses λ0·(1/η−1)": _lam0 * (1 / _eta - 1),
-        "opex c/η": (1 / _eta).mul(_n.links.loc[_l, "marginal_cost"], axis=1),
-        "grid annuity −μ_upper/(w·η)": -_mu("mu_upper") / _eta,
-        "lower bound −μ_lower/(w·η)": -_mu("mu_lower") / _eta,
-        "AT EAG μ_NZ·(1−η)/η": _mu_nz * (1 - _eta) / _eta,
+        "energy λ0": _lam0, # price of energy at bus0 (input)
+        "grid losses λ0·(1/η−1)": _lam0 * (1 / _eta - 1), # links/lines losses of this link
+        "opex c/η": (1 / _eta).mul(_n.links.loc[_l, "marginal_cost"], axis=1), # opex of the respective element – eg. ~0 for elec grid
+        "grid annuity −μ_upper/(w·η)": -_mu("mu_upper") / _eta, # capacity rent of this link -> capex if summed over year for extendable elem
+        "lower bound −μ_lower/(w·η)": -_mu("mu_lower") / _eta, # reverse flow capacities or must run (eg. Sabatier -> =^ Subsidies)
+        "AT EAG μ_NZ·(1−η)/η": _mu_nz * (1 - _eta) / _eta, # net-zero-electricity prod constraint
     }
-    _d = -_n.links_t.p1[_l]  # delivered flow per vintage, weight of the vintage average
+    _d = -_n.links_t.p1[_l]  # delivered flow (bus1) per vintage, weight of the vintage average
+    # elements (eg. capex) split over the snapshots (for capex: that run at max cap)
+    # - rows: snapshots
+    # - columns: elements of price
     grid_split = pd.DataFrame({k: (v * _d).sum(axis=1) / _d.sum(axis=1) for k, v in _elements.items()})
     grid_split["λ1 (model)"] = _n.buses_t.marginal_price[_lv]
     grid_split["residual"] = grid_split["λ1 (model)"] - grid_split.iloc[:, :-1].sum(axis=1)
@@ -151,13 +161,16 @@ def _(mo, network, pd, plt):
     _n = network
     _w = _n.snapshot_weightings.objective
     _lam = _n.buses_t.marginal_price
+    # chain by hand here for the example of 'AL gas for industry'
     _start = "AL biogas"  # Generator at the start of the chain: λ = marginal_cost (fuel)
     _chain = ["AL biogas to gas CC-2040", "AL gas for industry"]  # Links, each bus1 = next bus0
 
     def _link_split(l):
         """Exact stationarity split of λ(bus1) of Link l per snapshot; λ0 kept as one term."""
         _L, _e1 = _n.links.loc[l], _n.get_switchable_as_dense("Link", "efficiency")[l]
+        # again devide by efficiency for bus0 from bus1 value
         _s = {"λ0": _lam[_L.bus0] / _e1, "VOM c/η1": _L.marginal_cost / _e1}
+        # get buses of multi-links
         for _k in [c[3:] for c in _n.links.columns if c[:3] == "bus" and c[3:].isdigit() and int(c[3:]) >= 2]:
             if _L[f"bus{_k}"]:
                 _ek = _n.get_switchable_as_dense("Link", f"efficiency{_k}")[l]
@@ -262,7 +275,7 @@ def _(mo, network, pd, plt):
 def _(mo, network, np, pd, plt, trace_link_split):
     _n, _w = network, network.snapshot_weightings.objective
     _sab, _bio, _bus = "AL Sabatier-2025", "AL biogas to gas CC-2040", "AL gas"
-    _lam = _n.buses_t.marginal_price[_bus]
+    _lam = _n.buses_t.marginal_price[_bus] # buses price
     _split = trace_link_split(_sab)
     _ceiling = _split.filter(regex="^(λ0|VOM|port)").sum(axis=1)  # Sabatier cost without bound terms
     _floor = trace_link_split(_bio).filter(regex="^(λ0|VOM|port)").sum(axis=1)  # biogas to gas CC cost
@@ -273,7 +286,7 @@ def _(mo, network, np, pd, plt, trace_link_split):
         "ceiling: Sabatier cost": _ceiling,
         "λ(AL gas)": _lam,
         "floor: biogas to gas CC cost": _floor,
-        "must-run loss λ − ceiling": _lam - _ceiling,
+        "must-run loss λ − ceiling": _lam - _ceiling, # "subsidies" for Sabatier to run
         "check −μ_lower/(w·η1)": _split["lower bound −μ_lower/(w·η1)"],
     })
 
@@ -291,7 +304,7 @@ def _(mo, network, np, pd, plt, trace_link_split):
     _a.scatter(_x, _lam, marker="D", s=30, color="#1a1a1a", zorder=3, label="λ(AL gas) (model)")
     _a.set_title(f"Stationarity split of {_sab} per snapshot, 2040: the lower-bound term closes the gap to λ(AL gas)")
     # bottom: the price range per snapshot
-    _b.fill_between(_x, _floor, _ceiling, color="#e6e6e6", label="range allowed by the operating conditions")
+    _b.fill_between(_x, _floor, _ceiling, color="#e6e6e6", label="range allowed by this optimal solution with Sabatier at p_nom_min")
     _b.plot(_x, _ceiling, color="#f47230", marker="o", label="ceiling: Sabatier-2025 cost (not reached)")
     _b.plot(_x, _floor, color="#257de0", marker="o", label="floor: biogas to gas CC cost")
     _b.plot(_x, _lam, color="#1a1a1a", marker="D", label="λ(AL gas) (model)")
@@ -340,6 +353,7 @@ def _(NETWORK_YEAR, mo, network, pd, plt):
         _r = _n.links.loc[l]
         _e1 = _r.efficiency
         # pypsa-de add_national_co2_budgets: Links named `AT…` with a `co2 atmosphere` port
+        # times the intensity (efficiency2) and divided by the efficiency (_e1) to get values of starting bus.
         _nat = -_mu_at * _r.efficiency2 / _e1 if l.startswith("AT") and _r.bus2 == "co2 atmosphere" else 0.0
         return pd.DataFrame({
             "λ0 (gas)": _lam[_r.bus0] / _e1,
@@ -422,19 +436,9 @@ def _(mo):
     mo.md(r"""
     ## (3) Potential Capital costs
     -  This is the dual of the bound p0 ≤ p_nom, and it is non-zero only in snapshots where the Link runs at its bound.
-    -  eg. for an extendable link: $\sum_t \mu_{upper, t} = capital \quad costs$
+    -  eg. for an extendable link: $\sum_t \mu_{upper, t} ,\bar p_t= \text{capital costs}$
     """)
     return
-
-
-@app.cell
-def _():
-    import matplotlib.pyplot as plt
-    import numpy as np
-    import pandas as pd
-    import pypsa
-
-    return np, pd, plt, pypsa
 
 
 @app.cell(hide_code=True)
@@ -470,7 +474,7 @@ def _(mo):
     return
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(GRID_LOCATION, GRID_YEAR, grid_check, grid_flows, mo, np, plt):
     _x = np.arange(len(grid_flows))
     _labels = grid_flows.index.strftime("%d %b %H:%M")
@@ -606,7 +610,9 @@ def _(network, np, pd):
         return {i.split("-", 1)[1]: gc.at[i, "mu"] for i in gc.index if i.startswith("co2_limit-")}
 
     def _co2_port_term(n, links):
-        """Per snapshot and Link: Σ_{k≥2} (−η_k·λ_k) over CO2 ports (D9 item 2)."""
+        """Per snapshot and Link: Σ_{k≥2} (−η_k·λ_k) over CO2 ports (D9 item 2).
+        Gets all connections to the co2-bus for the current link
+        Multiply the value with the links efficiency (=emission intensity)"""
         lam = n.buses_t.marginal_price
         co2 = pd.DataFrame(0.0, index=n.snapshots, columns=links)
         for k in _link_ports(n):
@@ -622,7 +628,8 @@ def _(network, np, pd):
         return co2
 
     def _national_co2_term(n, links):
-        """Per snapshot and Link: −μ_ct · Σ η_k over `co2 atmosphere` ports, for Links named `<ct>…` (not D9)."""
+        """Per snapshot and Link: −μ_ct · Σ η_k over `co2 atmosphere` ports, for Links named `<ct>…` (not D9).
+        Gets the duals of national constraint from the constraint itself. Multiplies with the efficiencies of the respective link to the co2-bus"""
         mu = _national_co2_duals(n)
         out = pd.DataFrame(0.0, index=n.snapshots, columns=links)
         for k in _link_ports(n):
@@ -649,20 +656,33 @@ def _(network, np, pd):
         g = (num / den.where(den != 0)).fillna(0.0)
         return g.reindex(index=n.snapshots, columns=pd.Index(buses), fill_value=0.0)
 
+    # pre-processing for emissions elements decomposition
     _n = network
+
+    # AT industry loads
     _loads = _n.loads[_n.loads.carrier.isin(NAT_CARRIERS) & _n.loads.bus.map(_n.buses.location).str.startswith("AT")]
+
+    # power in AT industry loads
     _p = _n.loads_t.p.reindex(columns=_loads.index, fill_value=0.0)
+
+    # marginal prices of AT industry buses
     _lam = _n.buses_t.marginal_price[_loads.bus].set_axis(_loads.index, axis=1)
+
     _g = _n.snapshot_weightings.generators
     _cols = {}
     for _key, _nat in [("without CO2", False), ("without CO2 incl. national", True)]:
         _gam = _gamma(_n, _loads.bus.unique(), _nat)[_loads.bus].set_axis(_loads.index, axis=1)
         _cols[_key] = (_p * (_lam - _gam)).mul(_g, axis=0).sum()
+    # main tabular for that: 
+    # - W: weighted power 
+    # - with CO2: price calculated from energy * price/energy
     _tab = pd.DataFrame(
         {"carrier": _loads.carrier, "W": _p.mul(_g, axis=0).sum(), "with CO2": (_p * _lam).mul(_g, axis=0).sum(), **_cols}
     )
+    # create carrier-values from bus-values
     _s = _tab.groupby("carrier").sum()
     _w = _s["W"].where(_s["W"] != 0, np.nan)
+    # receive price per energy
     nat_co2_at = _s.drop(columns="W").div(_w, axis=0)
     nat_co2_at["national CO2 part"] = nat_co2_at["without CO2"] - nat_co2_at["without CO2 incl. national"]
     nat_co2_at = nat_co2_at.reindex([c for c in NAT_CARRIERS if c in nat_co2_at.index])
@@ -935,6 +955,71 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### From the formulation to the code
+
+    The tracer cell is at `:949`, the run cell at `:1189`. The steps follow the "Method" section of the notebook.
+
+    #### Steps 1–4: one supplier s → bus r (per snapshot t)
+
+    | Step | Formula | Code | What happens |
+    |---|---|---|---|
+    | **1** port sum, η_i | `η_r λ_r = c − Σ_{i≠r} η_i λ_i`, with `p_i = −η_i p0` | `_add_links` `:1059` `eta = {i: -p[i]/p0}`; loop `for r in ports` | η is computed from the dispatch, so η_0 = −1 and time-varying η come out automatically. Each output port r is its own supplier. |
+    | **2** bound duals | `− (μ^upper + μ^lower)/w` | `_add_links` `:1063` `bound`; `_add_generators` `:1110` | μ is read from `links_t`/`generators_t` and divided by `tr.w` (objective weighting). |
+    | **3** global constraint `co2_limit-AT` | `− μ_AT c_AT`, with `c_AT = η_k` of the `co2 atmosphere` port | `_add_links` `:1068–1075` `nat` | Only `AT…` Links without shipping/aviation. GC name → country comes from `national_co2`. |
+    | **3** other GCs (EAG, …) | `− Σ_{g≠AT} μ_g c_g` | not explicit; this is the residual in `PriceTracer.add` `:1013` | `res = λ_r − explained` |
+    | **4** divide by η_r | `d^opex = c/η_r`, `d^rent = −(μ^u+μ^l)/(w η_r)`, `d^AT = nat/η_r` | `_add_links` `:1082` `direct = {…}` | Every direct term is divided by `er = eta[r]`. |
+    | **4** sort ports i≠r | `term = −η_i λ_i / η_r` | `_add_links` `:1090–1101` | Sorted by the bus carrier at port i: |
+    | | → I^CO2 | `_CO2_PORT` `:969` | `co2`, `process emissions` → *CO2 price (EU cap)*; `co2 stored` → *CO2 capture/storage value* |
+    | | → I^out (η_i > 0) | `:1100` | *by-product credit* |
+    | | → I^in (η_i < 0): `a_{s,u} = −η_u/η_r` | `:1099` `is_input`, `:1101` `upstream.append` | Not a direct term. Stored as an arc to bus u. |
+    | **4** other components | Generator: `d = c + rent`, no a | `_add_generators` `:1106` | `marginal_cost` → *opex: primary fuel* |
+    | | Store: `d = λ_r`, no a | `_add_storage` `:1134` | *storage (intertemporal)* |
+    | | Line: `d = λ_r − λ_u`, `a = 1` | `_add_branches` `:1146` | *transmission congestion*, plus an arc with factor 1 |
+    | Residual | `d^res = λ_r − Σd − Σ a λ_u` | `PriceTracer.add` `:1013–1015`; label from `_residual_cat` `:1048` | finite `e_sum_max` → *resource potential rent*; name `AT…` → *AT EAG*; otherwise *other constraints* |
+
+    #### Step 5a: all suppliers of a bus
+
+    | Formula | Code |
+    |---|---|
+    | `q_s` = supply into r (Link `−p_r`, Generator `p`, Line `−p0/−p1`) | `inj` argument of `tr.add`; only `inj > _EPS` is kept (`add`, start) |
+    | `Σ_s q_s` | `np.add.at(self.W, …)` `:1001` |
+    | `Σ_s q_s d^e_s` | `np.add.at(self.D, (t, r, K[e]), q·d)` `:1005` |
+    | `Σ_s q_s a_{s,u}` | `self.arcs` (values `ww * f`) in `add` |
+    | `D^e_r = Σ q d / Σ q` | `solve` `:1033` `D = self.D[t] * inv` |
+    | `A_{r,u} = Σ q a / Σ q` | `solve` `:1032` `A = csr((vv * inv[rr], (rr, uu)))` |
+
+    #### Step 5b: the chain
+
+    | Formula | Code (`PriceTracer.solve` `:1019`) |
+    |---|---|
+    | `C_t = Σ_{k=0}^{K} A_t^k D_t` | `term = A @ term; acc += term` `:1037` |
+    | stop when the step adds < 1e-10 | `tol=1e-10`, `depth=300` |
+    | leaving out **1** keeps the elements apart | `D` is (bus × element); A multiplies only the bus axis |
+    | `unattributed += λ − Σ_e C^e` | `:1041` |
+    | one step only (`k = 0`) | returned as `direct` |
+
+    `decompose_prices` `:1150` calls the `_add_*` functions in order and `solve`. It returns `traced` (C), `direct` (D) and `residuals` (`tr.checks`).
+
+    #### Step 6: price variable
+
+    | Formula | Code |
+    |---|---|
+    | `L`, `b(l)`: AT Loads of the carrier | `load_weighted_elements` `:1164`: `n.loads` by carrier and location; carrier from `INDUSTRY_LOADS` (run cell) |
+    | `P^e = Σ_t Σ_l w_t p_{l,t} C^e_{b(l),t} / Σ w p` | `:1182` `cost = Σ_l C[bus_l] · w·p_l`, then `/ total_w` |
+    | `P = Σ_e P^e` (D9) | `_d9_at` `:1200` with the same weights; check `:1215` `\|Σ P^e − D9\|` |
+
+    #### Where code and text differ (to fix in the text or the code)
+    1. **Step 3, national CO2:** the code also excludes shipping/aviation Links. The text only says "`AT…` links".
+    2. **Step 3, AT EAG** (`μ_NZ(1−η)`): the text presents it as an explicit term. In the code it only appears through the residual and the `AT` name prefix.
+    3. **Step 2 / capacity rent:** in the code μ_lower is in the same element. The text's table describes it only as capex/scarcity.
+    4. **Step 4, sorting inputs:** the code uses `eta_i · sign(p0) < 0`, not only `η_i < 0`. This also covers Links that run backwards (p0 < 0). The text doesn't mention it.
+    """)
+    return
+
+
+@app.cell
 def _(np, pd, pypsa):
     import scipy.sparse as sp
 
