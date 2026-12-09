@@ -45,10 +45,11 @@ coverage.xml
 .pytest_cache/
 cover/
 
-# Jupyter Notebook
+# Jupyter Notebook / Marimo Notebook
 *.ipynb_checkpoints
 *.ipynb
 !scenario_comparison.ipynb
+__marimo__
 
 # IPython
 profile_default/
