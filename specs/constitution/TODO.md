@@ -1,6 +1,6 @@
 # TODO
 
-Status: reviewed (created 2026-10-29 from the open GitHub issues and the SC items of `specs/open_questions.md`, reviewed on 2026-10-29; WP1 spec review 2026-10-30, reviewed review on 2026-10-30; WP2/WP5 spec review 2026-11-03, reviewed on 2026-11-03; post-SC-14 housekeeping 2026-11-03, reviewed on 2026-11-03; WP3 spec review 2026-11-04, reviewed on 2026-11-04; test configs spec 2026-11-04, reviewed on 2026-11-04; post-#129 cleanup 2026-11-05, reviewed on 2026-11-05; post-WP4 spec review 2026-11-11, reviewed on 2026-11-11; WP6 gate 2026-11-11, reviewed on 2026-11-11; post-WP6 spec review 2026-11-25, reviewed on 2026-11-25; WP8 Secondary Energy 2026-11-25, reviewed on 2026-11-25)
+Status: reviewed (created 2026-10-29 from the open GitHub issues and the SC items of `specs/open_questions.md`, reviewed on 2026-10-29; WP1 spec review 2026-10-30, reviewed review on 2026-10-30; WP2/WP5 spec review 2026-11-03, reviewed on 2026-11-03; post-SC-14 housekeeping 2026-11-03, reviewed on 2026-11-03; WP3 spec review 2026-11-04, reviewed on 2026-11-04; test configs spec 2026-11-04, reviewed on 2026-11-04; post-#129 cleanup 2026-11-05, reviewed on 2026-11-05; post-WP4 spec review 2026-11-11, reviewed on 2026-11-11; WP6 gate 2026-11-11, reviewed on 2026-11-11; post-WP6 spec review 2026-11-25, reviewed on 2026-11-25; WP8 Secondary Energy 2026-11-25, reviewed on 2026-11-25; WP9 Eurostat comparison notebook 2026-12-09, PR #216)
 
 Work packages (WP) in implementation order. The order follows the dependencies: a statistics function can only be tested against the specs once `Network_Processor` passes its inputs (C2, C5) and validates its result (C6, C8), and once the shared definitions it uses (D1–D8) exist as helpers in `utils.py`. Packages without mutual dependencies MAY run in parallel. One PR per item marked `PR`, so that every change stays small (`CLAUDE.md`, "Working Principles").
 
@@ -82,6 +82,12 @@ Variables: `infra-ensure/coupling-variables` `definitions/variable/secondary-ene
 - [ ] Spec PRs, stacked on it: `Secondary Energy|Electricity|…` (#187–#195), `…|Electricity|CHP|…` (#196–#201), `…|District Heating|…` (#202–#206), `…|District Heating|CHP|…` (#207–#212).
 - [ ] Local test config change (not versioned): `country-year-EU` with `definitions_path: false` (configuration.md "Test configs", CT-AC6; owner 2026-11-25). Every maintainer updates the local file.
 - [ ] Code PR: D10 and D11 helpers in `utils.py`, then one code PR per variable (#187–#212).
+
+## WP9 Eurostat comparison notebook (repository tool) — independent of WP6–WP8 (owner 2026-12-09)
+A first comparison of the yearly output with the Eurostat energy balance (`specs/notebooks/eurostat_comparison.md`). Not part of the package contract (mission.md, non-goals); no package code changes.
+- [ ] Spec PR #216: notebook spec N1–N18, NB-AC1–NB-AC10, mission amendment, OQ-42, OQ-43, A-10–A-12.
+- [ ] Code PR: `notebooks/eurostat_comparison.py` (marimo). Takes over the pixi `notebook` environment by cherry-picking only the `pixi.toml`/`pixi.lock` changes of `c2d6025` and `c58868e` from PR #161, unless PR #161 is merged first (OQ-42, N3). Uses the local test config `country-year-all` as default (N4).
+- [ ] Manual check of NB-AC1–NB-AC10 by running the notebook; result in the code PR description (OQ-43, no automated tests).
 
 ## WP7 Post-WP4 review — depends on WP4, parallel to WP6
 Moved from WP4 (2026-11-11). No fixed order (owner 2026-11-11).
