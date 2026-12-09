@@ -41,7 +41,7 @@ marimo = ">=0.24"
 matplotlib = ">=3.8"
 
 [feature.notebook.tasks]
-notebook = "marimo edit notebooks/co2_industry_prices.py"
+notebook = "marimo edit"
 
 [environments]
 default = { solve-group = "default" }
