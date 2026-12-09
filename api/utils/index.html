@@ -1660,7 +1660,10 @@ to every location and every snapshot.</p>
 <p><code>d_k(c) = total domestic k / (total domestic k + total international k)</code>
 with <code>c</code> = the first two characters of the location. The share is looked
 up only for rows with a non-zero value (in any snapshot); rows that are 0
-everywhere stay 0 without a lookup, e.g. the pseudo-location <code>EU</code>.</p>
+everywhere stay 0 without a lookup, e.g. the pseudo-location <code>EU</code>. A
+country without a row gets the fallback share <code>d̄_k</code>: the unweighted mean
+of <code>d_k(c)</code> over all countries of <em>energy_totals</em> with a non-zero
+denominator, with one <code>WARNING</code> per call (D4, OQ-44).</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1776,8 +1779,9 @@ columns.</p>
             <td>
               <div class="doc-md-description">
                 <p>If a row with non-zero Energy statistics belongs to a country without
-a row in <em>energy_totals</em>; <code>Network_Processor</code> then skips the
-variable.</p>
+a row in <em>energy_totals</em> and no country of <em>energy_totals</em> has a
+non-zero denominator, so <code>d̄_k</code> is not defined; <code>Network_Processor</code>
+then skips the variable.</p>
               </div>
             </td>
           </tr>
