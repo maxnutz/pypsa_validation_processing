@@ -514,7 +514,10 @@ def apply_domestic_share(
     ``d_k(c) = total domestic k / (total domestic k + total international k)``
     with ``c`` = the first two characters of the location. The share is looked
     up only for rows with a non-zero value (in any snapshot); rows that are 0
-    everywhere stay 0 without a lookup, e.g. the pseudo-location ``EU``.
+    everywhere stay 0 without a lookup, e.g. the pseudo-location ``EU``. A
+    country without a row gets the fallback share ``d̄_k``: the unweighted mean
+    of ``d_k(c)`` over all countries of *energy_totals* with a non-zero
+    denominator, with one ``WARNING`` per call (D4, OQ-44).
 
     Parameters
     ----------
@@ -537,8 +540,9 @@ def apply_domestic_share(
         If *energy_totals* is ``None`` or *kind* is not supported.
     MissingInputError
         If a row with non-zero Energy statistics belongs to a country without
-        a row in *energy_totals*; ``Network_Processor`` then skips the
-        variable.
+        a row in *energy_totals* and no country of *energy_totals* has a
+        non-zero denominator, so ``d̄_k`` is not defined; ``Network_Processor``
+        then skips the variable.
     """
     if energy_totals is None:
         raise ValueError("energy_totals is required to compute domestic shares (D4).")
@@ -549,15 +553,26 @@ def apply_domestic_share(
         nonzero = nonzero.any(axis=1)
     countries = energy_stats.index.get_level_values("location").str[:2]
     needed = pd.Index(countries[nonzero.to_numpy()]).unique()
+    domestic = energy_totals[f"total domestic {kind}"]
+    total = domestic + energy_totals[f"total international {kind}"]
+    share = domestic.div(total).where(total.ne(0), 0.0)
     missing = needed.difference(energy_totals.index)
     if not missing.empty:
-        raise MissingInputError(
-            f"energy totals rows for the countries {sorted(missing)} with "
-            f"{kind} demand (D4)"
+        valid = share[total.ne(0)]
+        if valid.empty:
+            raise MissingInputError(
+                f"energy totals with non-zero {kind} demand for the fallback share "
+                f"of the countries {sorted(missing)} (D4)"
+            )
+        fallback = valid.mean()
+        logger.warning(
+            "No energy totals row for %s; using the mean %s share %.4g of the "
+            "energy totals countries (D4).",
+            sorted(missing),
+            kind,
+            fallback,
         )
-    domestic = energy_totals.loc[needed, f"total domestic {kind}"]
-    total = domestic + energy_totals.loc[needed, f"total international {kind}"]
-    share = domestic.div(total).where(total.ne(0), 0.0)
+        share = pd.concat([share, pd.Series(fallback, index=missing)])
     factor = pd.Series(countries, index=energy_stats.index).map(share).fillna(0.0)
     return energy_stats.mul(factor, axis=0)
 

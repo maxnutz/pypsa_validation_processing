@@ -344,11 +344,60 @@ class TestApplyDomesticShare:
         flows = self._flows({"LU": 10.0})
         assert apply_domestic_share(flows, totals, "aviation").tolist() == [0.0]
 
-    def test_missing_country_with_demand_raises(self, totals):
-        """D4: a non-zero location whose country has no row raises MissingInputError naming it."""
-        flows = self._flows({"AT11": 1.0, "CH": 1.0})
-        with pytest.raises(MissingInputError, match="CH"):
-            apply_domestic_share(flows, totals, "aviation")
+    @pytest.fixture
+    def fallback_totals(self) -> pd.DataFrame:
+        """C2-AC6f: aviation AT 0.25, DE 0.75; navigation AT 0.1, DE 0.5; FR 0/0."""
+        return pd.DataFrame(
+            {
+                "total domestic aviation": [1.0, 3.0, 0.0],
+                "total international aviation": [3.0, 1.0, 0.0],
+                "total domestic navigation": [1.0, 1.0, 0.0],
+                "total international navigation": [9.0, 1.0, 0.0],
+            },
+            index=pd.Index(["AT", "DE", "FR"], name="country"),
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "own", "mean"), [("aviation", 0.25, 0.5), ("navigation", 0.1, 0.3)]
+    )
+    def test_missing_country_gets_mean_share(
+        self, fallback_totals, caplog, kind, own, mean
+    ):
+        """C2-AC6f: a country without a row gets the mean share of kind, FR (0/0) left out."""
+        flows = self._flows({"AT1": 1.0, "XK1": 1.0})
+        with caplog.at_level(logging.WARNING):
+            result = apply_domestic_share(flows, fallback_totals, kind)
+        assert result.tolist() == pytest.approx([own, mean])
+        warnings = [r.getMessage() for r in caplog.records]
+        assert len(warnings) == 1
+        assert kind in warnings[0] and "XK" in warnings[0]
+        assert f"{mean:.4g}" in warnings[0]
+
+    def test_missing_country_time_series(self, fallback_totals):
+        """C2-AC6f: the fallback share also applies to a DataFrame with snapshots."""
+        flows = pd.DataFrame(
+            [[2.0, 4.0]],
+            index=self._flows({"XK1": 0.0}).index,
+            columns=pd.date_range("2025-01-01", periods=2, freq="3h"),
+        )
+        result = apply_domestic_share(flows, fallback_totals, "aviation")
+        assert isinstance(result, pd.DataFrame)
+        assert result.to_numpy().ravel().tolist() == pytest.approx([1.0, 2.0])
+
+    def test_missing_country_zero_row_no_warning(self, fallback_totals, caplog):
+        """C2-AC6f: a zero row of a country without a row gives 0 and no WARNING."""
+        flows = self._flows({"AT1": 1.0, "XK1": 0.0})
+        with caplog.at_level(logging.WARNING):
+            result = apply_domestic_share(flows, fallback_totals, "aviation")
+        assert result.tolist() == pytest.approx([0.25, 0.0])
+        assert not caplog.records
+
+    @pytest.mark.parametrize("countries", [["FR"], []])
+    def test_no_valid_share_raises(self, fallback_totals, countries):
+        """C2-AC6f: only zero denominators or an empty table → MissingInputError naming kind."""
+        flows = self._flows({"XK1": 1.0})
+        with pytest.raises(MissingInputError, match="aviation"):
+            apply_domestic_share(flows, fallback_totals.loc[countries], "aviation")
 
     def test_zero_rows_need_no_lookup(self, totals):
         """D4: rows that are 0 (e.g. EU) stay 0 without a country row."""

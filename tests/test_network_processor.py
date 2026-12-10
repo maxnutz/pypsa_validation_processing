@@ -2252,6 +2252,7 @@ network_results_path: {tmp_path}
         assert list(energy_totals.index) == ["AT", "DE"]
         warnings = [r.message for r in caplog.records if "NaN" in r.message]
         assert len(warnings) == 1 and "XK" in warnings[0]
+        assert "skipped" not in warnings[0]
 
     def test_config_file_not_a_mapping_is_unavailable(self, tmp_path: Path, caplog):
         configs_dir = tmp_path / "configs"
